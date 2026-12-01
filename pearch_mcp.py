@@ -45,6 +45,7 @@ from fastmcp.server.event_store import EventStore
 from fastmcp.server.middleware import Middleware
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.responses import HTMLResponse, JSONResponse, RedirectResponse
+from pearch_response import clean_response, safe_account
 
 logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"))
 log = logging.getLogger("pearch_mcp")
@@ -95,13 +96,17 @@ def _api_root() -> str:
     return (os.environ.get("PEARCH_API_URL") or _DEFAULT_BASE_URL).rstrip("/")
 
 
+class _ApiRedirectError(urllib.error.URLError):
+    """Locally generated error with a fixed, customer-safe explanation."""
+
+
 class _RejectApiRedirects(urllib.request.HTTPErrorProcessor):
     """Stop API redirects before urllib can forward credentials or signed headers."""
 
     def http_response(self, request, response):
         if 300 <= response.code < 400:
             response.close()
-            raise urllib.error.URLError(
+            raise _ApiRedirectError(
                 "Pearch API redirects are disabled; configure the final PEARCH_API_URL."
             )
         return super().http_response(request, response)
@@ -742,12 +747,11 @@ def _headers(key: str, *, method: str, url: str, data: bytes = b"") -> dict[str,
 
 
 def _read_error(e: urllib.error.HTTPError) -> RuntimeError:
-    try:
-        err_body = e.read().decode()
-        detail = json.loads(err_body) if err_body.strip() else {}
-    except Exception:
-        detail = {"message": str(e)}
-    return RuntimeError(f"Pearch API error {e.code}: {detail}")
+    # Upstream error bodies may contain credentials, provider details or queries.
+    # Even an unlabelled secret must not enter the model or the MCP error log.
+    hints = {400: "Check the request arguments.", 401: "Reconnect using the host's credential settings.",
+             403: "Check account access and permissions.", 429: "Request rate limit reached."}
+    return ToolError(f"Pearch API error {e.code}. " + hints.get(e.code, "The upstream service could not complete the request."))
 
 
 def _send(
@@ -776,9 +780,18 @@ def _send(
         with _open_api_request(req, timeout=_TIMEOUT) as resp:
             if resp.getcode() not in (200, 202):
                 raise RuntimeError(f"HTTP {resp.getcode()}")
-            return resp.getcode(), json.load(resp)
+            payload = json.load(resp)
+            if not isinstance(payload, dict):
+                raise ToolError("Pearch returned an unexpected response format.")
+            return resp.getcode(), clean_response(payload, (key, os.environ.get("PEARCH_MCP_INTERNAL_TOKEN", "")))
     except urllib.error.HTTPError as e:
-        raise _read_error(e) from e
+        raise _read_error(e) from None
+    except _ApiRedirectError:
+        raise ToolError("Pearch API redirects are disabled; contact the server operator.") from None
+    except (urllib.error.URLError, TimeoutError, OSError):
+        raise ToolError("Pearch request did not complete. Recover an existing search before submitting it again.") from None
+    except (ValueError, UnicodeError):
+        raise ToolError("Pearch returned an invalid or unsafe response.") from None
 
 
 async def _post(path: str, body: dict[str, Any], key: str) -> tuple[int, dict[str, Any]]:
@@ -1307,8 +1320,11 @@ async def get_user_info() -> dict[str, Any]:
     """Get the authenticated Pearch user: email, remaining credits, pricing plan.
 
     Free (0 credits). Use it to check the credit balance before expensive searches.
+    Returns only customer-safe account and billing fields, never credentials.
+    Works with OAuth and API-key connections; user.is_oauth is an account attribute,
+    not the authentication method of this connection. Missing fields are unknown.
     """
-    return await _get_request("v1/user", {})
+    return safe_account(await _get_request("v1/user", {}))
 
 
 @mcp.custom_route("/health", methods=["GET"])

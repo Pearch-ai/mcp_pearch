@@ -7,7 +7,7 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-COPY pearch_mcp.py .
+COPY pearch_mcp.py pearch_response.py ./
 
 EXPOSE 8000
 

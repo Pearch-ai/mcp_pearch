@@ -16,6 +16,20 @@ MCP server for [Pearch.AI](https://pearch.ai): natural-language search over **pe
 | **get_profile** | Look up and enrich a single person by LinkedIn slug or email (contact reveal, real-time refresh, GitHub enrichment). |
 | **get_user_info** | Authenticated user info: email, remaining credits, pricing plan. Free. |
 
+### Credentials and response privacy
+
+Personal recruiters and product backends can authenticate with a Pearch API key
+in the connection's `Authorization: Bearer ...` header. OAuth is an alternative,
+not a prerequisite for key-based users. Neither method puts credentials in tool
+arguments. An account's `user.is_oauth` flag does not identify the authentication
+method of the current connection.
+
+Account results expose an explicit, typed set of user/billing fields. API keys,
+tokens, unknown account fields, and known service diagnostics are excluded from
+MCP responses. Upstream HTTP errors return a status and safe explanation instead
+of their raw body. Existing profile data and authorized contact reveals remain
+available. Missing fields or missing pricing units are unknown, not zero or free.
+
 ### Tool permissions and side effects
 
 `search_people`, `search_company_leads`, and `get_profile` are not read-only:

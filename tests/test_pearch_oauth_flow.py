@@ -151,6 +151,10 @@ async def test_sign_in_then_call_a_real_tool_with_the_upstream_credential(
                 response = await rpc(client, "tools/call", {"name": "get_user_info", "arguments": {}}, bearer)
                 assert response.status_code == 200, response.text
                 assert response.json()["result"]["structuredContent"]["user"]["email"] == "test@example.com"
+                assert "api_key" not in response.text
+                assert "mapped-key" not in response.text
+                assert UPSTREAM_ACCESS not in response.text
+                assert bearer not in response.text
                 schema = await rpc(client, "tools/list", {}, bearer)
                 for tool in schema.json()["result"]["tools"]:
                     assert {"api_key", "base_url"}.isdisjoint(tool["inputSchema"]["properties"])
@@ -161,6 +165,34 @@ async def test_sign_in_then_call_a_real_tool_with_the_upstream_credential(
         assert len(requests) == 1
         assert requests[0]["headers"]["Authorization"] == f"Bearer {UPSTREAM_ACCESS}"
         assert pearch_api and set(pearch_api) == {UPSTREAM_ACCESS}
+
+
+async def test_recruiter_key_works_on_dual_auth_without_an_oauth_flow(monkeypatch, proxy):
+    """An OAuth-created account can still connect using its API key."""
+    key = 'recruiter-key-fixture'
+    monkeypatch.setattr(pearch_mcp.PearchApiKeyVerifier, '_fetch_user',
+                        lambda self, token: {'user': {'email': 'recruiter@example.test'}} if token == key else None)
+    payload = {'user': {'email': 'recruiter@example.test', 'is_oauth': True, 'api_key': key},
+               'credits_remaining': 50, 'pricing': [{'id': 'fast_search_cost', 'credits': 1}]}
+    with serve(lambda request: (200, {}, payload)) as (url, requests):
+        monkeypatch.setenv('PEARCH_API_URL', url)
+        monkeypatch.setenv('PEARCH_API_KEY', 'must-not-use-local-fallback')
+        monkeypatch.setattr(pearch_mcp.mcp, 'auth', proxy)
+        app = pearch_mcp.mcp.http_app(stateless_http=True, json_response=True)
+        async with app.router.lifespan_context(app):
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=BASE) as client:
+                response = await rpc(client, 'tools/call', {'name': 'get_user_info', 'arguments': {}}, key)
+                assert response.status_code == 200
+                data = response.json()['result']['structuredContent']
+                assert data['user']['email'] == 'recruiter@example.test'
+                assert data['user']['is_oauth'] is True
+                assert data['credits_remaining'] == 50
+                assert key not in response.text and 'api_key' not in response.text
+                for invalid in (None, 'invalid-recruiter-key'):
+                    rejected = await rpc(client, 'tools/call', {'name': 'get_user_info', 'arguments': {}}, invalid)
+                    assert rejected.status_code == 401
+        assert len(requests) == 1
+        assert requests[0]['headers']['Authorization'] == f'Bearer {key}'
 
 
 @respx.mock(assert_all_called=False)

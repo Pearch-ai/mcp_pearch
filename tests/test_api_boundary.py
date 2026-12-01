@@ -204,7 +204,8 @@ async def test_http_bearers_remain_isolated_and_requests_are_signed(monkeypatch)
         bearer = request["headers"]["Authorization"]
         if bearer not in ("Bearer account-a", "Bearer account-b"):
             return 403, {}, {"error": "invalid token"}
-        return 200, {}, {"user": {"email": bearer.removeprefix("Bearer ") + "@example.com"}}
+        identity = {"Bearer account-a": "person-a@example.com", "Bearer account-b": "person-b@example.com"}[bearer]
+        return 200, {}, {"user": {"email": identity, "api_key": bearer.removeprefix("Bearer ")}}
 
     with serve(reply) as (url, requests):
         monkeypatch.setenv("PEARCH_API_URL", url)
@@ -220,7 +221,9 @@ async def test_http_bearers_remain_isolated_and_requests_are_signed(monkeypatch)
                 ])
                 for account, response in zip(("account-a", "account-b"), results):
                     assert response.status_code == 200, response.text
-                    assert response.json()["result"]["structuredContent"]["user"]["email"] == account + "@example.com"
+                    assert response.json()["result"]["structuredContent"]["user"]["email"] == account.replace('account-', 'person-') + "@example.com"
+                    assert account not in response.text
+                    assert 'api_key' not in response.text
                 for token in (None, "invalid-key"):
                     response = await rpc(client, "tools/call", {"name": "get_user_info", "arguments": {}}, token)
                     assert response.status_code == 401
