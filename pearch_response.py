@@ -14,7 +14,11 @@ _ASSIGNMENT = re.compile(
     r'''(?:"(?P<double>(?:\\.|[^"\\])*)"|'(?P<single>(?:\\.|[^'\\])*)'|(?P<bare>[^\s,;}"']+))''', re.I,
 )
 _INTERNAL = {'trace_url', 'langsmith_url', 'tpsql_meta', 'retrieval_epoch_stats',
-             'tpsql_search_stop', 'internal', 'debug', 'raw_provider', 'stack_trace', 'traceback'}
+             'tpsql_search_stop', 'internal', 'debug', 'raw_provider', 'stack_trace', 'traceback',
+             'sql_filter', 'force_llm_scoring', 'd1_scoring', 'retrieval_rank',
+             'ultra_final_score', 'ultra_match_probabilities', 'ultra_requirement_importances',
+             'requirement_decision_is_llm_based', 'applied_search_requirement_indices',
+             'applied_search_requirements_bitset', 'search_requirements_stats'}
 _IDENTIFIERS = {'thread_id', 'task_id', 'uuid', 'docid'}
 
 

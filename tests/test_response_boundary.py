@@ -8,6 +8,44 @@ from pearch_response import clean_response, safe_account
 from test_api_boundary import TOOLS, serve
 
 
+@pytest.mark.parametrize('tool', TOOLS)
+async def test_search_implementation_fields_never_cross_tool_boundary(monkeypatch, tool):
+    public_requirement = {'requirement': 'Prior Python experience', 'must_have': True}
+    payload = {**account(), 'status': 'Done', 'thread_id': 'existing-thread',
+        'credits_used': 10, 'credits_breakdown': {'total': 0, 'items': []},
+        'search_requirements': [{**public_requirement, 'sql_filter': 'private-query-plan',
+            'force_llm_scoring': True}],
+        'search_requirements_stats': [{'weighted_gap': 0.1}],
+        'search_results': [{'docid': 'person-fixture', 'score': 4,
+            'profile': {'title': 'Python engineer', 'd1_scoring': {'model': 'private-model-id'},
+                'retrieval_rank': 14, 'ultra_final_score': 98,
+                'ultra_match_probabilities': [0.98], 'ultra_requirement_importances': [1],
+                'requirement_decision_is_llm_based': [True], 'applied_search_requirements_bitset': '1',
+                'applied_search_requirement_indices': [0], 'applied_search_filters': [public_requirement]},
+            'insights': {'overall_summary': 'Prior Python experience supported.'}}]}
+    with serve(lambda r: (200, {}, payload)) as (url, _):
+        monkeypatch.setenv('PEARCH_API_URL', url)
+        monkeypatch.setenv('PEARCH_API_KEY', 'connection-fixture-key')
+        async with Client(pearch_mcp.mcp) as client:
+            reply = await client.call_tool(tool, TOOLS[tool])
+        for surface in [reply.data, *[json.loads(c.text) for c in reply.content if hasattr(c, 'text')]]:
+            encoded = json.dumps(surface)
+            for field in ('sql_filter', 'force_llm_scoring', 'd1_scoring', 'private-model-id',
+                          'private-query-plan', 'retrieval_rank', 'ultra_final_score',
+                          'ultra_match_probabilities', 'ultra_requirement_importances',
+                          'requirement_decision_is_llm_based', 'applied_search_requirements_bitset',
+                          'applied_search_requirement_indices', 'search_requirements_stats'):
+                assert field not in encoded
+            if tool not in ('get_user_info', 'list_searches'):
+                assert surface['search_requirements'] == [public_requirement]
+                assert surface['search_results'][0]['score'] == 4
+                assert surface['search_results'][0]['insights']['overall_summary']
+                assert surface['search_results'][0]['profile']['applied_search_filters'] == [public_requirement]
+                # Do not hide or invent a reconciliation of upstream billing contradictions.
+                assert surface['credits_used'] == 10
+                assert surface['credits_breakdown']['total'] == 0
+
+
 @pytest.mark.parametrize('field', ['session_token', 'auth_token', 'sessionToken', 'authToken', 'session-token', 'AUTH_TOKEN'])
 def test_token_name_variants_and_their_copies_are_removed(field):
     source = {'profile': {field: 'nested-private-credential', 'summary': 'copied nested-private-credential'}}
